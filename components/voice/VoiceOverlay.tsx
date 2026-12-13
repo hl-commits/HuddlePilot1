@@ -6,6 +6,10 @@ import { AlertCircle, Loader2, X } from 'lucide-react';
 import { useHuddleStore } from '@/lib/store';
 import { TRY_SAYING_CHIPS } from '@/lib/mock-data';
 import { evaluateAssistantCommand } from '@/lib/assistant-rules';
+import {
+  startMeetingRecording,
+  stopMeetingRecording,
+} from '@/lib/recording-controller';
 import { useVoiceHotkey } from '@/hooks/useVoiceHotkey';
 import { useMicLevel } from '@/hooks/useMicLevel';
 import { playToneCue, speakText } from '@/hooks/useSpeech';
@@ -121,10 +125,30 @@ export function VoiceOverlay() {
       transcriptRef.current ||
       TRY_SAYING_CHIPS[Math.floor(Math.random() * TRY_SAYING_CHIPS.length)];
 
+    const activePersona = team.find((m) => m.id === personaId) || team[0];
+    const result = evaluateAssistantCommand(captured, {
+      personaId,
+      personaName: activePersona.name,
+      tasks,
+      events,
+    });
+
+    // Trigger recording immediately on keyup/click to preserve browser user-gesture activation for getDisplayMedia
+    if (result.recordingCommand) {
+      if (result.recordingCommand.action === 'start') {
+        void startMeetingRecording({
+          mode: result.recordingCommand.mode,
+          title: result.recordingCommand.title,
+        });
+      } else {
+        void stopMeetingRecording();
+      }
+    }
+
     setTimeout(() => {
       setVoiceOverlay({ isOpen: false, status: 'idle', interimText: '' });
 
-      if (pathname === '/assistant' && !settings.shortcut.autoSend) {
+      if (pathname === '/assistant' && !settings.shortcut.autoSend && !result.recordingCommand) {
         setComposerDraft(captured);
         addToast({
           title: 'Transcript ready in composer',
@@ -134,15 +158,7 @@ export function VoiceOverlay() {
         return;
       }
 
-      const activePersona = team.find((m) => m.id === personaId) || team[0];
       addMessage({ role: 'user', content: captured });
-
-      const result = evaluateAssistantCommand(captured, {
-        personaId,
-        personaName: activePersona.name,
-        tasks,
-        events,
-      });
 
       if (result.createdEvent) {
         addEvent(result.createdEvent);
@@ -162,7 +178,7 @@ export function VoiceOverlay() {
         speakText(result.reply, result.language, settings.voiceVolume);
       }
 
-      if (pathname !== '/assistant') {
+      if (pathname !== '/assistant' && !result.recordingCommand) {
         const shortReply =
           result.reply.length > 90
             ? result.reply.slice(0, 87) + '…'
@@ -174,7 +190,7 @@ export function VoiceOverlay() {
           href: '/assistant',
         });
       }
-    }, 600);
+    }, result.recordingCommand ? 150 : 600);
   }, [
     addEvent,
     addMessage,

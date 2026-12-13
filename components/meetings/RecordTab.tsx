@@ -12,16 +12,11 @@ import {
   Upload,
 } from 'lucide-react';
 import { useHuddleStore } from '@/lib/store';
-import { processMeetingAudio } from '@/lib/mock-api';
 import {
-  createMeeting,
-  getMeetingSummary,
-  getMeetingTranscript,
-  listReviewTasks,
-  recordConsent,
-  uploadMeetingAudio,
-} from '@/lib/api/meetings';
-import { mapBackendMeeting } from '@/lib/api/mappers';
+  runMeetingProcessingPipeline,
+  startMeetingRecording,
+  stopMeetingRecording,
+} from '@/lib/recording-controller';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Waveform } from './Waveform';
@@ -44,108 +39,29 @@ export function RecordTab({
 }: {
   onMeetingCreated: (meetingId: string) => void;
 }) {
-  const addMeeting = useHuddleStore((s) => s.addMeeting);
   const addToast = useHuddleStore((s) => s.addToast);
-  const isAuthenticated = useHuddleStore((s) => s.isAuthenticated);
-  const activeTeamId = useHuddleStore((s) => s.activeTeamId);
-  const hydrateFromBackend = useHuddleStore((s) => s.hydrateFromBackend);
+  const recorder = useHuddleStore((s) => s.meetingRecorder);
+  const setMeetingRecorder = useHuddleStore((s) => s.setMeetingRecorder);
 
-  const [mode, setMode] = useState<'offline' | 'online'>('offline');
-  const [title, setTitle] = useState('New Meeting');
-  const [language, setLanguage] = useState('Auto / Mixed Multilingual');
   const [consent, setConsent] = useState(true);
   const [consentError, setConsentError] = useState(false);
-
-  const [recording, setRecording] = useState(false);
-  const [seconds, setSeconds] = useState(0);
-  const [pipelineStep, setPipelineStep] = useState<number | null>(null);
   const [sampleName, setSampleName] = useState(SAMPLE_OPTIONS[0]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const mode = recorder.mode;
+  const title = recorder.title;
+  const language = recorder.language;
+  const recording = recorder.status === 'recording';
+  const starting = recorder.status === 'starting';
+  const seconds = recorder.seconds;
+  const pipelineStep = recorder.pipelineStep;
+
   useEffect(() => {
-    if (!recording) return;
-    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
-    return () => clearInterval(id);
-  }, [recording]);
+    setMeetingRecorder({ onMeetingCreated });
+  }, [onMeetingCreated, setMeetingRecorder]);
 
-  const runPipeline = async (opts: { title: string; sampleName?: string; file?: Blob; filename?: string }) => {
-    setPipelineStep(0);
-
-    if (isAuthenticated && activeTeamId) {
-      try {
-        const langCode = language.includes('Kannada') ? 'kn-en' : 'en';
-        const createdMtg = await createMeeting({
-          team_id: activeTeamId,
-          title: opts.title,
-          meeting_type: mode === 'online' ? 'ONLINE' : 'OFFLINE',
-          source: 'MANUAL_UPLOAD',
-          language: langCode,
-        });
-        await recordConsent(createdMtg.id, 'GRANTED');
-        setPipelineStep(1);
-
-        const audioBlob =
-          opts.file ||
-          new Blob([new Uint8Array([82, 73, 70, 70, 36, 0, 0, 0, 87, 65, 86, 69])], { type: 'audio/wav' });
-        await uploadMeetingAudio(createdMtg.id, audioBlob, opts.filename || 'recording.wav', true);
-        setPipelineStep(2);
-
-        const [trRes, sumRes, revTasks] = await Promise.all([
-          getMeetingTranscript(createdMtg.id),
-          getMeetingSummary(createdMtg.id),
-          listReviewTasks(createdMtg.id),
-        ]);
-        const mapped = mapBackendMeeting(
-          { ...createdMtg, summary: sumRes.summary, processing_status: 'REVIEW_REQUIRED' },
-          trRes.segments,
-          revTasks
-        );
-        addMeeting(mapped);
-        await hydrateFromBackend();
-        setPipelineStep(null);
-        setSeconds(0);
-        addToast({
-          title: 'Meeting processed on backend',
-          description: `${revTasks.length} action items extracted for review.`,
-          variant: 'success',
-        });
-        onMeetingCreated(createdMtg.id);
-        return;
-      } catch (err) {
-        setPipelineStep(null);
-        addToast({
-          title: 'Meeting processing failed',
-          description: err instanceof Error ? err.message : 'Backend error',
-          variant: 'error',
-        });
-        return;
-      }
-    }
-
-    await new Promise((r) => setTimeout(r, 500));
-    setPipelineStep(1);
-    await new Promise((r) => setTimeout(r, 500));
-    setPipelineStep(2);
-
-    const createdData = await processMeetingAudio({
-      title: opts.title,
-      language,
-      sampleName: opts.sampleName,
-    });
-
-    const created = addMeeting(createdData);
-    setPipelineStep(null);
-    setSeconds(0);
-    addToast({
-      title: 'Meeting processed',
-      description: `${created.tasksExtractedCount} action items extracted for review.`,
-      variant: 'success',
-    });
-    onMeetingCreated(created.id);
-  };
-
-  const handleStartRecording = () => {
+  const handleStartRecording = async () => {
     if (!consent) {
       setConsentError(true);
       addToast({
@@ -155,13 +71,16 @@ export function RecordTab({
       return;
     }
     setConsentError(false);
-    setSeconds(0);
-    setRecording(true);
+    await startMeetingRecording({
+      mode,
+      title: title.trim() || 'New Meeting',
+      language,
+      onMeetingCreated,
+    });
   };
 
   const handleStopRecording = async () => {
-    setRecording(false);
-    await runPipeline({ title: title.trim() || 'New Meeting' });
+    await stopMeetingRecording();
   };
 
   const handleUploadClick = () => {
@@ -182,7 +101,14 @@ export function RecordTab({
     if (!file) return;
     e.target.value = '';
     const cleanTitle = file.name.replace(/\.[^/.]+$/, '');
-    await runPipeline({ title: title === 'New Meeting' ? cleanTitle : title, file, filename: file.name });
+    await runMeetingProcessingPipeline({
+      title: title === 'New Meeting' ? cleanTitle : title,
+      mode,
+      language,
+      file,
+      filename: file.name,
+      onMeetingCreated,
+    });
   };
 
   const mm = String(Math.floor(seconds / 60)).padStart(2, '0');
@@ -231,7 +157,8 @@ export function RecordTab({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <button
             type="button"
-            onClick={() => setMode('offline')}
+            onClick={() => setMeetingRecorder({ mode: 'offline' })}
+            disabled={recording || starting || pipelineStep !== null}
             className={`text-left p-4 rounded-xl transition-colors cursor-pointer flex items-start gap-3.5 ${
               mode === 'offline'
                 ? 'border-2 border-[#0B65C2] bg-[#EFF6FF]'
@@ -259,7 +186,8 @@ export function RecordTab({
 
           <button
             type="button"
-            onClick={() => setMode('online')}
+            onClick={() => setMeetingRecorder({ mode: 'online' })}
+            disabled={recording || starting || pipelineStep !== null}
             className={`text-left p-4 rounded-xl transition-colors cursor-pointer flex items-start gap-3.5 ${
               mode === 'online'
                 ? 'border-2 border-[#0B65C2] bg-[#EFF6FF]'
@@ -277,10 +205,10 @@ export function RecordTab({
             </div>
             <div>
               <div className="text-[15px] font-semibold text-[#0F172A]">
-                Online Meeting – Browser Tab Audio
+                Online Meeting – System, Window &amp; Tab Audio
               </div>
               <div className="text-[13px] text-[#64748B] mt-0.5 leading-snug">
-                Google Meet, Microsoft Teams, or Zoom browser tab audio capture.
+                Record Zoom, Microsoft Teams, Google Meet, or any browser tab / desktop window via system audio + microphone.
               </div>
             </div>
           </button>
@@ -300,7 +228,7 @@ export function RecordTab({
             id="meeting-title-input"
             type="text"
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => setMeetingRecorder({ title: e.target.value })}
             className="w-full h-10 px-3.5 rounded-lg border border-[#E2E8F0] text-[15px] text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0B65C2]"
           />
         </div>
@@ -315,7 +243,7 @@ export function RecordTab({
           <select
             id="meeting-lang-select"
             value={language}
-            onChange={(e) => setLanguage(e.target.value)}
+            onChange={(e) => setMeetingRecorder({ language: e.target.value })}
             className="w-full h-10 px-3.5 rounded-lg border border-[#E2E8F0] bg-white text-[15px] text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#0B65C2]"
           >
             <option>Auto / Mixed Multilingual</option>
@@ -403,10 +331,14 @@ export function RecordTab({
           <Button
             variant="primary"
             onClick={handleStartRecording}
-            disabled={pipelineStep !== null}
+            disabled={starting || pipelineStep !== null}
           >
-            <Mic className="w-4 h-4" />
-            <span>Start Recording</span>
+            {starting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Mic className="w-4 h-4" />
+            )}
+            <span>{starting ? 'Starting…' : 'Start Recording'}</span>
           </Button>
         ) : (
           <Button variant="danger" onClick={handleStopRecording}>
@@ -458,8 +390,16 @@ export function RecordTab({
           variant="outline"
           size="sm"
           className="border-[#0B65C2] text-[#0B65C2] hover:bg-[#EFF6FF] h-9 px-3.5"
-          disabled={recording || pipelineStep !== null}
-          onClick={() => runPipeline({ title: sampleName, sampleName })}
+          disabled={recording || starting || pipelineStep !== null}
+          onClick={() =>
+            runMeetingProcessingPipeline({
+              title: sampleName,
+              mode,
+              language,
+              sampleName,
+              onMeetingCreated,
+            })
+          }
         >
           Run Sample Meeting
         </Button>

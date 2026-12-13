@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
 import { VoiceOverlay } from '@/components/voice/VoiceOverlay';
+import { GlobalRecordingBar } from '@/components/meetings/GlobalRecordingBar';
 import { Toaster } from '@/components/ui/Toast';
 import { useHuddleStore } from '@/lib/store';
 import { getAccessToken } from '@/lib/api/client';
@@ -55,6 +56,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       <VoiceOverlay />
+      <GlobalRecordingBar />
       <Toaster />
     </div>
   );

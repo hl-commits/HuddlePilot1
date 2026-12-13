@@ -6,6 +6,11 @@ export interface AssistantRuleResult {
   language: string;
   createdEvent?: Omit<CalendarEvent, 'id'>;
   createdTask?: Omit<Task, 'id'>;
+  recordingCommand?: {
+    action: 'start' | 'stop';
+    mode: 'online' | 'offline';
+    title?: string;
+  };
   actionCard?: {
     type: 'event_created' | 'task_created';
     title: string;
@@ -78,6 +83,56 @@ export function evaluateAssistantCommand(
         type: 'task_created',
         title: 'Project deployment और पोस्ट-डिप्लॉयमेंट वेरिफिकेशन पूरा करें',
         meta: 'Assigned to Rahul Sharma · High priority',
+      },
+    };
+  }
+
+  // 2b. Stop meeting recording command
+  const isStopRecordingCmd =
+    /\b(stop|end|finish)\s+(the\s+)?(meeting\s+recording|recording|meeting)\b/.test(lower);
+  if (isStopRecordingCmd) {
+    return {
+      reply: 'Stopping the meeting recording and processing the transcript now.',
+      language: 'en-IN',
+      recordingCommand: {
+        action: 'stop',
+        mode: 'online',
+      },
+    };
+  }
+
+  // 2c. Start meeting recording command (Ctrl+Space voice command)
+  const isStartRecordingCmd =
+    /\b(start|begin|record|capture)\s+(the\s+|a\s+|an\s+)?(online\s+|offline\s+)?(meeting|recording|zoom|teams|microsoft\s*teams|google\s*meet|meet|system\s*audio)\b/.test(
+      lower
+    ) ||
+    /\brecord\s+(this|my|current)\s+(meeting|call|session)\b/.test(lower) ||
+    /\bstart\s+recording\b/.test(lower);
+
+  if (isStartRecordingCmd && !lower.includes('schedule') && !lower.includes('book')) {
+    const isOffline =
+      /\b(offline|microphone|mic\s*only|in-person|in\s*person|room)\b/.test(lower);
+    const mode: 'online' | 'offline' = isOffline ? 'offline' : 'online';
+    const platformMatch = lower.match(/\b(zoom|microsoft\s*teams|teams|google\s*meet)\b/);
+    const platformLabel = platformMatch
+      ? platformMatch[1].replace(/\b\w/g, (c) => c.toUpperCase())
+      : null;
+    const title = platformLabel
+      ? `${platformLabel} Meeting`
+      : mode === 'online'
+      ? 'Online Meeting'
+      : 'Offline Meeting';
+
+    return {
+      reply:
+        mode === 'online'
+          ? `Starting ${title} recording. Select your Zoom, Teams, Google Meet window, or Entire Screen with system audio in the browser prompt.`
+          : `Starting offline microphone recording for "${title}".`,
+      language: 'en-IN',
+      recordingCommand: {
+        action: 'start',
+        mode,
+        title,
       },
     };
   }

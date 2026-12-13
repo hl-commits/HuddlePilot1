@@ -72,6 +72,19 @@ export interface VoiceOverlayState {
   triggeredBy: 'hotkey' | 'button';
 }
 
+export interface MeetingRecorderState {
+  status: 'idle' | 'starting' | 'recording' | 'processing' | 'needs_picker';
+  mode: 'offline' | 'online';
+  title: string;
+  language: string;
+  seconds: number;
+  pipelineStep: number | null;
+  hasSystemAudio: boolean;
+  hasMicAudio: boolean;
+  error: string | null;
+  onMeetingCreated?: (meetingId: string) => void;
+}
+
 interface HuddlePilotState {
   // Backend Auth & Sync State
   isAuthenticated: boolean;
@@ -92,6 +105,7 @@ interface HuddlePilotState {
   composerDraft: string;
   toasts: ToastItem[];
   voiceOverlay: VoiceOverlayState;
+  meetingRecorder: MeetingRecorderState;
   hasHydrated: boolean;
 
   setHasHydrated: (v: boolean) => void;
@@ -146,6 +160,9 @@ interface HuddlePilotState {
 
   // Voice overlay
   setVoiceOverlay: (patch: Partial<VoiceOverlayState>) => void;
+
+  // Global meeting recorder
+  setMeetingRecorder: (patch: Partial<MeetingRecorderState>) => void;
 }
 
 export const useHuddleStore = create<HuddlePilotState>()(
@@ -172,6 +189,17 @@ export const useHuddleStore = create<HuddlePilotState>()(
         status: 'idle',
         interimText: '',
         triggeredBy: 'button',
+      },
+      meetingRecorder: {
+        status: 'idle',
+        mode: 'offline',
+        title: 'New Meeting',
+        language: 'Auto / Mixed Multilingual',
+        seconds: 0,
+        pipelineStep: null,
+        hasSystemAudio: false,
+        hasMicAudio: false,
+        error: null,
       },
       hasHydrated: false,
 
@@ -615,6 +643,11 @@ export const useHuddleStore = create<HuddlePilotState>()(
       setVoiceOverlay: (patch) =>
         set((s) => ({
           voiceOverlay: { ...s.voiceOverlay, ...patch },
+        })),
+
+      setMeetingRecorder: (patch) =>
+        set((s) => ({
+          meetingRecorder: { ...s.meetingRecorder, ...patch },
         })),
     }),
     {
